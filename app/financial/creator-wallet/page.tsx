@@ -60,6 +60,9 @@ export default function CreatorWalletLedgerPage() {
         const res = await fetch(
           "/api/financial/creator-wallet",
           {
+            headers: {
+              Authorization: `Bearer ${session.sessionToken}`,
+            },
             cache: "no-store",
           },
         );

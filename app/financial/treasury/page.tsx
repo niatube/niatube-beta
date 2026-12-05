@@ -83,6 +83,9 @@ export default function PlatformTreasuryPage() {
         const res = await fetch(
           "/api/financial/treasury",
           {
+            headers: {
+              Authorization: `Bearer ${session.sessionToken}`,
+            },
             cache: "no-store",
           },
         );

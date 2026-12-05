@@ -1,10 +1,26 @@
 import { NextResponse } from "next/server";
 import { getSupabaseAdmin } from "@/lib/supabase-server";
+import { requireAdminRequestPermission } from "@/lib/admin-session";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
   try {
+    const authorization = await requireAdminRequestPermission(
+      req,
+      "finance.read",
+    );
+
+    if (!authorization.success) {
+      return NextResponse.json(
+        { error: authorization.error },
+        {
+          status: authorization.status,
+          headers: { "Cache-Control": "no-store" },
+        },
+      );
+    }
+
     const supabaseAdmin = getSupabaseAdmin();
     const { searchParams } = new URL(req.url);
 
@@ -72,7 +88,11 @@ export async function GET(req: Request) {
       );
     }
 
-    return NextResponse.json(data ?? []);
+    return NextResponse.json(data ?? [], {
+      headers: {
+        "Cache-Control": "private, no-store",
+      },
+    });
   } catch (error: unknown) {
     console.error(
       "Platform Treasury API error:",
