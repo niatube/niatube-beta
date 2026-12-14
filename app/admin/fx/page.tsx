@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import Navbar from "@/components/Navbar";
-import { supabase } from "@/lib/supabase-browser";
 
 type FxRate = {
   id: string;
@@ -22,24 +21,58 @@ export default function AdminFxPage() {
   const [accessChecked, setAccessChecked] = useState(false);
   const [hasAccess, setHasAccess] = useState(false);
 
+  function getAdminSessionToken(): string {
+    const rawAccess = sessionStorage.getItem(
+      "niatube_admin_access",
+    );
+
+    if (!rawAccess) {
+      throw new Error("Admin session required.");
+    }
+
+    const access = JSON.parse(rawAccess);
+
+    if (
+      typeof access.sessionToken !== "string" ||
+      !access.sessionToken.trim()
+    ) {
+      throw new Error("Invalid admin session.");
+    }
+
+    return access.sessionToken.trim();
+  }
+
   async function loadRates() {
     setLoading(true);
 
-    const { data, error } = await supabase
-      .from("fx_rates")
-      .select("*")
-      .order("base_currency", { ascending: true })
-      .order("target_currency", { ascending: true });
+    try {
+      const response = await fetch("/api/admin/fx", {
+        method: "GET",
+        cache: "no-store",
+        headers: {
+          Authorization: `Bearer ${getAdminSessionToken()}`,
+        },
+      });
 
-    if (error) {
-      console.error(error);
-      setMessage("Could not load FX rates.");
+      const result = await response.json();
+
+      if (!response.ok || !Array.isArray(result)) {
+        throw new Error(
+          result.error || "Could not load FX rates.",
+        );
+      }
+
+      setRates(result as FxRate[]);
+    } catch (error) {
+      setRates([]);
+      setMessage(
+        error instanceof Error
+          ? error.message
+          : "Could not load FX rates.",
+      );
+    } finally {
       setLoading(false);
-      return;
     }
-
-    setRates((data || []) as FxRate[]);
-    setLoading(false);
   }
 
   useEffect(() => {
@@ -95,74 +128,78 @@ export default function AdminFxPage() {
 
     const cleanBase = baseCurrency.trim().toUpperCase();
     const cleanTarget = targetCurrency.trim().toUpperCase();
-    const numericRate = Number(rate);
+    const cleanRate = rate.trim();
 
-    if (!cleanBase || !cleanTarget || !numericRate || numericRate <= 0) {
-      setMessage("Please enter a valid base, target, and rate.");
+    if (
+      !/^[A-Z]{3}$/.test(cleanBase) ||
+      !/^[A-Z]{3}$/.test(cleanTarget) ||
+      cleanBase === cleanTarget ||
+      cleanRate.length > 80 ||
+      !/^\d+(?:\.\d+)?$/.test(cleanRate) ||
+      !/[1-9]/.test(cleanRate) ||
+      !Number.isFinite(Number(cleanRate)) ||
+      Number(cleanRate) <= 0
+    ) {
+      setMessage("Please enter a valid currency pair and rate.");
       return;
     }
 
     const existing = rates.find(
       (item) =>
         item.base_currency === cleanBase &&
-        item.target_currency === cleanTarget
+        item.target_currency === cleanTarget,
     );
 
     if (existing) {
-      const { error } = await supabase
-        .from("fx_rates")
-        .update({
-          rate: numericRate,
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", existing.id);
-
-      if (error) {
-        console.error(error);
-        setMessage("FX rate update failed.");
-        return;
-      }
-
-      setMessage(`Updated ${cleanBase} → ${cleanTarget}.`);
-    } else {
-      const { error } = await supabase.from("fx_rates").insert([
-        {
-          base_currency: cleanBase,
-          target_currency: cleanTarget,
-          rate: numericRate,
-          updated_at: new Date().toISOString(),
-        },
-      ]);
-
-      if (error) {
-        console.error(error);
-        setMessage("FX rate creation failed.");
-        return;
-      }
-
-      setMessage(`Added ${cleanBase} → ${cleanTarget}.`);
-    }
-
-    setRate("");
-    await loadRates();
-  }
-
-  async function deleteRate(id: string) {
-    const confirmed = window.confirm("Delete this FX rate?");
-    if (!confirmed) return;
-
-    const { error } = await supabase.from("fx_rates").delete().eq("id", id);
-
-    if (error) {
-      console.error(error);
-      setMessage("Could not delete FX rate.");
+      setMessage(
+        "Existing FX rate updates are temporarily restricted.",
+      );
       return;
     }
 
-    setMessage("FX rate deleted.");
-    await loadRates();
+    try {
+      const response = await fetch("/api/admin/fx", {
+        method: "POST",
+        cache: "no-store",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${getAdminSessionToken()}`,
+        },
+        body: JSON.stringify({
+          base_currency: cleanBase,
+          target_currency: cleanTarget,
+          rate: cleanRate,
+        }),
+      });
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          result.error || "FX rate creation failed.",
+        );
+      }
+
+      setRate("");
+      await loadRates();
+
+      setMessage(
+        result.message || "FX rate created. Approval required.",
+      );
+    } catch (error) {
+      setMessage(
+        error instanceof Error
+          ? error.message
+          : "FX rate creation failed.",
+      );
+    }
   }
 
+  function deleteRate() {
+    setMessage(
+      "FX rate deletion is temporarily disabled to protect historical financial records.",
+    );
+  }
 
   if (!accessChecked) {
   return (
@@ -294,7 +331,7 @@ if (!hasAccess) {
                       </td>
                       <td className="px-4 py-3">
                         <button
-                          onClick={() => deleteRate(item.id)}
+                          onClick={deleteRate}
                           className="rounded-lg border border-red-500 px-3 py-1 text-xs font-bold text-red-600 hover:bg-red-50"
                         >
                           Delete
